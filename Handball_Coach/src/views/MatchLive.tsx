@@ -5,6 +5,7 @@ import { clockOf, elapsed, pauseClock, startClock, type ClockState } from "../li
 import { logAction, undoLast } from "../lib/data-ops";
 import { fmtClock, goal } from "../lib/stats";
 import { Btn, uid } from "../ui";
+import { useWakeLock } from "../lib/wake-lock";
 
 export const ACTIONS = [
   "Gol",
@@ -43,6 +44,7 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
   const player = players.find((p) => p.id === playerId) || players[0];
   const events: Rec[] = match.events || [];
   const goals = events.filter(goal).length;
+  useWakeLock(running);
 
   // Solo refresca la pantalla; el tiempo sale de las marcas guardadas en el partido.
   useEffect(() => {
@@ -66,7 +68,7 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
   const against = Number(match.against) || 0;
 
   return (
-    <>
+    <div className="match-live">
       <div className="row" style={{ marginBottom: 12 }}>
         <Btn onClick={onBack}>
           <ChevronLeft size={17} /> Todos los partidos
@@ -74,7 +76,7 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
         <span className="chip">{match.status}</span>
       </div>
       <div className="grid two">
-        <div className="score">
+        <div className="score match-score">
           <div>
             {team?.name} vs. {match.opponent}
           </div>
@@ -102,7 +104,7 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
         </div>
         <div className="card">
           <h2>Registrar acción</h2>
-          <label>
+          <label className="player-select">
             Jugador
             <select value={player?.id || ""} onChange={(e) => setPlayerId(e.target.value)}>
               {players.map((p) => (
@@ -112,6 +114,18 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
               ))}
             </select>
           </label>
+          <div className="player-picks" role="group" aria-label="Jugador">
+            {players.map((p) => (
+              <Btn
+                key={p.id}
+                cls={p.id === player?.id ? "on" : ""}
+                label={p.name}
+                onClick={() => setPlayerId(p.id)}
+              >
+                #{p.number ?? "?"}
+              </Btn>
+            ))}
+          </div>
           <div className="stat-actions">
             {ACTIONS.map((a) => (
               <Btn
@@ -141,6 +155,6 @@ export function MatchLive({ match, team, players, save, onBack, disabled = false
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }

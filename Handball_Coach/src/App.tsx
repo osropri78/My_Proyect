@@ -790,11 +790,13 @@ export default function Coach() {
           )}
           {tab === "Partidos" && (
             <>
-              <PageHead
-                title="Partidos"
-                sub="Registra acciones, marcador y estadísticas en directo."
-                action={add("matches")}
-              />
+              {!match && (
+                <PageHead
+                  title="Partidos"
+                  sub="Registra acciones, marcador y estadísticas en directo."
+                  action={add("matches")}
+                />
+              )}
               {match ? (
                 <MatchLive
                   key={match.id}
