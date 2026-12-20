@@ -35,6 +35,11 @@ import type { Rec } from "../shared/types";
 // La interfaz indexa colecciones con claves dinámicas.
 type Data = Record<string, Rec[]>;
 import { EMPTY as empty, DEMO as initial } from "./lib/demo";
+import { count, fmtClock, goal, pct, shot, stats } from "./lib/stats";
+import { clockOf, elapsed, pauseClock, startClock, type ClockState } from "./lib/clock";
+import { logAction, undoLast, upcoming as upcomingOf } from "./lib/data-ops";
+
+const clockFields = (c: ClockState) => ({ clock: c.base, clockStartedAt: c.startedAt });
 const uid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const dateNow = () => new Date().toLocaleDateString("en-CA");
 const nav = [
@@ -102,12 +107,6 @@ const fmt = (v: string) =>
   v
     ? new Date(v + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })
     : "Sin fecha";
-const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
-const goal = (e: Rec) => e.action === "Gol" || e.action === "7 m gol";
-const shot = (e: Rec) => goal(e) || e.action === "Fallo" || e.action === "7 m fallo";
-const count = (ev: Rec[], action: string) => ev.filter((e) => e.action === action).length;
-const fmtClock = (seconds: number) =>
-  String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
 function Btn({ children, onClick, primary = false, disabled = false, cls = "" }: any) {
   return (
     <button type="button" className={"btn " + (primary ? "primary " : "") + cls} onClick={onClick} disabled={disabled}>
@@ -486,8 +485,7 @@ export default function Coach() {
     [query, setQuery] = useState(""),
     [matchId, setMatchId] = useState(""),
     [playerId, setPlayerId] = useState(""),
-    [running, setRunning] = useState(false),
-    [clock, setClock] = useState(0),
+    [now, setNow] = useState(() => Date.now()),
     [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7)),
     [objective, setObjective] = useState(""),
     [minutes, setMinutes] = useState(90),
@@ -616,41 +614,37 @@ export default function Coach() {
   const player = players.find((p) => p.id === playerId) || players[0];
   const matchEvents: Rec[] = match?.events || [];
   const mGoals = matchEvents.filter(goal).length;
-  const upcoming: Rec[] = [
-    ...sessions.map((s) => ({ ...s, kind: "Entrenamiento" }) as Rec),
-    ...matches.map((m) => ({ ...m, title: m.opponent, kind: "Partido" }) as Rec),
-  ]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .filter((s) => s.status !== "Finalizado");
+  const upcoming = upcomingOf(sessions, matches, dateNow());
+  const clockState: ClockState = match ? clockOf(match) : { base: 0, startedAt: null };
+  const running = clockState.startedAt !== null;
+  const clock = elapsed(clockState, now);
   const go = (t: string) => {
     setTab(t);
     setMenu(false);
     setQuery("");
-    setRunning(false);
   };
+  // Solo refresca la pantalla; el tiempo sale de las marcas guardadas en el partido.
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setClock((c) => c + 1), 1000);
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, [running]);
-  useEffect(() => {
-    if (!matchId) return;
-    setClock(matches.find((m) => m.id === matchId)?.clock || 0);
-    setRunning(false);
-  }, [matchId, teamId]);
-  useEffect(() => {
-    if (running && clock % 10 === 0 && match) {
-      save("matches", { ...match, clock });
-    }
-  }, [clock]);
   function log(action: string) {
     if (!match || !player) return;
-    save("matches", {
-      ...match,
-      clock,
-      status: "En curso",
-      events: [...matchEvents, { id: uid(), player: player.id, action, time: clock }],
-    });
+    save("matches", logAction(match, player.id, action, clock, uid()));
+  }
+  function toggleClock() {
+    if (!match) return;
+    const t = Date.now();
+    setNow(t);
+    if (running) save("matches", { ...match, ...clockFields(pauseClock(clockState, t)) });
+    else
+      save("matches", {
+        ...match,
+        status: match.status === "Planificado" ? "En curso" : match.status,
+        ...clockFields(startClock(clockState, t)),
+      });
   }
   function open(key: string, rec: Rec = {}) {
     setModal({ key, rec });
@@ -731,17 +725,6 @@ export default function Coach() {
       {label || "Nuevo " + names[key]}
     </Btn>
   );
-  const stats = (ev: Rec[]) => ({
-    goals: ev.filter(goal).length,
-    shots: ev.filter(shot).length,
-    assists: count(ev, "Asistencia"),
-    loss: count(ev, "Pérdida"),
-    steals: count(ev, "Recuperación"),
-    blocks: count(ev, "Bloqueo"),
-    saves: count(ev, "Parada"),
-    against: count(ev, "Gol encajado"),
-    exclusions: count(ev, "Exclusión"),
-  });
   const matchRows = (items: Rec[]) =>
     items.map((m) => (
       <div className="list-row" key={m.id}>
@@ -824,7 +807,6 @@ export default function Coach() {
                 setTeamId(e.target.value);
                 setMatchId("");
                 setPlayerId("");
-                setRunning(false);
               }}
             >
               {!data.teams.length && <option value="">Sin equipo</option>}
@@ -1247,11 +1229,7 @@ export default function Coach() {
                 <>
                   <div className="row" style={{ marginBottom: 12 }}>
                     <Btn
-                      onClick={() => {
-                        save("matches", { ...match, clock });
-                        setRunning(false);
-                        setMatchId("");
-                      }}
+                      onClick={() => setMatchId("")}
                     >
                       <ChevronLeft size={17} /> Todos los partidos
                     </Btn>
@@ -1268,27 +1246,27 @@ export default function Coach() {
                       <div className="metric">{fmtClock(clock)}</div>
                       <div className="row" style={{ justifyContent: "center" }}>
                         <Btn
-                          onClick={() => {
-                            if (running) save("matches", { ...match, clock });
-                            setRunning(!running);
-                          }}
+                          onClick={toggleClock}
                         >
                           {running ? <Pause size={17} /> : <Play size={17} />} {running ? "Pausa" : "Iniciar"}
                         </Btn>
-                        <Btn onClick={() => save("matches", { ...match, against: (match.against || 0) + 1, clock })}>
+                        <Btn onClick={() => save("matches", { ...match, against: (Number(match.against) || 0) + 1 })}>
                           + Gol rival
                         </Btn>
                         <Btn
                           onClick={() =>
-                            save("matches", { ...match, against: Math.max(0, (match.against || 0) - 1), clock })
+                            save("matches", { ...match, against: Math.max(0, (Number(match.against) || 0) - 1) })
                           }
                         >
                           − Rival
                         </Btn>
                         <Btn
                           onClick={() => {
-                            setRunning(false);
-                            save("matches", { ...match, status: "Finalizado", clock });
+                            save("matches", {
+                              ...match,
+                              status: "Finalizado",
+                              ...clockFields(pauseClock(clockState, Date.now())),
+                            });
                           }}
                         >
                           Finalizar
@@ -1316,7 +1294,7 @@ export default function Coach() {
                       </div>
                       <Btn
                         disabled={!matchEvents.length}
-                        onClick={() => save("matches", { ...match, clock, events: matchEvents.slice(0, -1) })}
+                        onClick={() => save("matches", undoLast(match))}
                       >
                         <Undo2 size={16} /> Deshacer última acción
                       </Btn>
