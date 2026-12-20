@@ -1,6 +1,7 @@
 import { verifyAccess } from "./auth";
 import type { Env } from "./env";
 import { handleGetState, handlePutState } from "./state";
+import { handleAi } from "./ai/routes";
 
 export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   return Response.json(body, { status, headers });
@@ -18,6 +19,11 @@ export default {
       if (req.method === "GET") return handleGetState(user.email, env);
       if (req.method === "PUT") return handlePutState(req, user.email, env);
       return json({ error: "Método no permitido" }, 405);
+    }
+    const ai = url.pathname.match(/^\/api\/ai\/(plan|match|rival)$/);
+    if (ai) {
+      if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
+      return handleAi(req, env, ai[1] as "plan" | "match" | "rival");
     }
     return json({ error: "No encontrado" }, 404);
   },
