@@ -1,0 +1,5 @@
+# Copia este archivo como .dev.vars para probar en tu ordenador.
+# Usuario simulado (solo funciona en localhost y si ACCESS_AUD no está definido).
+DEV_USER_EMAIL=dev@local
+# Opcional: tu clave de Google AI Studio para probar el asistente en local.
+GEMINI_API_KEY=

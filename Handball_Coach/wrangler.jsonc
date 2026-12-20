@@ -1,0 +1,27 @@
+{
+  // Configuración del Worker de Cloudflare. Ver GUIA_INSTALACION_ES.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "handball-coach",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "handball-coach",
+      // Sustituye por el id que te da `npx wrangler d1 create handball-coach`.
+      "database_id": "REEMPLAZAR_CON_TU_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "AI_PROVIDER": "gemini",
+    "GEMINI_MODEL": "gemini-flash-latest"
+  }
+}
