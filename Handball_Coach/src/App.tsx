@@ -375,7 +375,7 @@ export default function Coach() {
             <Cloud size={16} />
             {statusText}
             {sync.status === "session-expired" && (
-              <Btn onClick={() => location.reload()}>Entrar de nuevo</Btn>
+              <Btn onClick={() => location.assign("/api/login")}>Entrar de nuevo</Btn>
             )}
           </div>
         </header>

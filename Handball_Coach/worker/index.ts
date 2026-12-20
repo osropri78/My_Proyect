@@ -15,6 +15,9 @@ export default {
     const user = await verifyAccess(req, env);
     if (!user) return json({ error: "Inicia sesión" }, 401);
 
+    // Cloudflare Access protege esta ruta y el service worker no la intercepta:
+    // sirve para volver a iniciar sesión desde la app instalada.
+    if (url.pathname === "/api/login") return Response.redirect(new URL("/", url).toString(), 302);
     if (url.pathname === "/api/state") {
       if (req.method === "GET") return handleGetState(user.email, env);
       if (req.method === "PUT") return handlePutState(req, user.email, env);

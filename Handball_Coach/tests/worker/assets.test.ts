@@ -23,4 +23,15 @@ describe("router del Worker", () => {
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "No encontrado" });
   });
+
+  it("/api/login devuelve a la app tras pasar por Cloudflare Access", async () => {
+    const res = await worker.fetch(new Request("http://localhost/api/login"), makeEnv(), ctx);
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("Location")!).pathname).toBe("/");
+  });
+
+  it("/api/login sin sesión válida responde 401", async () => {
+    const res = await worker.fetch(new Request("https://app.example/api/login"), makeEnv({ ACCESS_AUD: "aud" }), ctx);
+    expect(res.status).toBe(401);
+  });
 });
