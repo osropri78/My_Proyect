@@ -1,0 +1,98 @@
+import type { Data } from "../../shared/types";
+
+export const EMPTY: Data = {
+  teams: [],
+  players: [],
+  sessions: [],
+  drills: [],
+  matches: [],
+  plays: [],
+  rivals: [],
+  evaluations: [],
+};
+export const DEMO: Data = {
+  ...EMPTY,
+  teams: [{ id: "demo", name: "Equipo de ejemplo", category: "Cadete", season: "2026/27" }],
+  players: [
+    { id: "p1", team: "demo", name: "Jugador 9", number: 9, position: "Central" },
+    { id: "p2", team: "demo", name: "Jugador 4", number: 4, position: "Extremo" },
+    { id: "p3", team: "demo", name: "Jugador 12", number: 12, position: "Portero" },
+  ],
+  sessions: [
+    {
+      id: "s1",
+      team: "demo",
+      title: "Ataque y finalización",
+      date: "2026-12-22",
+      duration: 90,
+      objective: "Circulación de balón y búsqueda de espacios",
+      status: "Planificado",
+      blocks: [
+        { name: "Activación con balón", minutes: 15 },
+        { name: "Pase y desmarque", minutes: 20 },
+        { name: "Ataque colectivo", minutes: 30 },
+        { name: "Partido condicionado", minutes: 15 },
+        { name: "Vuelta a la calma", minutes: 10 },
+      ],
+      attendance: [],
+      notes: "",
+    },
+  ],
+  drills: [
+    {
+      id: "d1",
+      name: "Pase y desmarque",
+      category: "Técnica",
+      duration: 15,
+      players: 8,
+      material: "Balones y conos",
+      description:
+        "En parejas y después en grupos, alternar pases con desplazamiento a espacios libres. Variar distancias y ritmo según nivel.",
+      objective: "Recepción y toma de decisiones",
+      intensity: "Media",
+    },
+    {
+      id: "d2",
+      name: "Dos contra dos",
+      category: "Ataque",
+      duration: 20,
+      players: 8,
+      material: "Balones, portería",
+      description: "Dos atacantes buscan crear una opción de lanzamiento ante dos defensores. Rotar roles.",
+      objective: "Cooperación y lectura defensiva",
+      intensity: "Media",
+    },
+    {
+      id: "d3",
+      name: "Repliegue en transición",
+      category: "Transiciones",
+      duration: 15,
+      players: 10,
+      material: "Balones y conos",
+      description: "Tras finalizar un ataque, reajustar posiciones defensivas y recuperar la organización del equipo.",
+      objective: "Comunicación y repliegue",
+      intensity: "Alta",
+    },
+  ],
+  matches: [
+    {
+      id: "m1",
+      team: "demo",
+      opponent: "Rival de ejemplo",
+      date: "2026-12-19",
+      status: "Finalizado",
+      events: [
+        { player: "p1", action: "Gol", time: 120 },
+        { player: "p1", action: "Fallo", time: 400 },
+        { player: "p2", action: "Gol", time: 600 },
+        { player: "p3", action: "Parada", time: 750 },
+        { player: "p1", action: "Asistencia", time: 800 },
+      ],
+      against: 1,
+      clock: 1800,
+    },
+  ],
+  plays: [],
+  rivals: [],
+  evaluations: [],
+};
