@@ -39,7 +39,7 @@ const isExpired = (r: Response) =>
   r.type === "opaqueredirect" ||
   r.status === 401 ||
   r.status === 403 ||
-  !(r.headers.get("content-type") || "").includes("json");
+  (r.ok && !(r.headers.get("content-type") || "").includes("json"));
 
 /**
  * Sincroniza el documento del usuario con /api/state. Guarda en el dispositivo
@@ -220,7 +220,7 @@ export class SyncEngine {
     this.isDemo = state.data === null;
     this.data = state.data ?? DEMO;
     this.ready = true;
-    if (state.data) this.saveCache(state.data, state.revision);
+    this.saveCache(this.data, state.revision, this.isDemo);
     this.o.storage.setItem(LAST_USER_KEY, state.user);
     this.set("synced");
   }
@@ -234,13 +234,13 @@ export class SyncEngine {
     this.data = local.data;
     this.rev = local.revision;
     this.dirty = Boolean(pending);
-    this.isDemo = false;
+    this.isDemo = !pending && cache?.demo === true;
     this.ready = true;
     if (this.dirty) this.status = "pending";
     return true;
   }
 
-  private read(key: string): { data: Data; revision: number } | null {
+  private read(key: string): { data: Data; revision: number; demo?: boolean } | null {
     try {
       const v = JSON.parse(this.o.storage.getItem(key) || "null");
       return v && Number.isInteger(v.revision) && isWorkspace(v.data) ? v : null;
@@ -258,10 +258,10 @@ export class SyncEngine {
     }
   }
 
-  private saveCache(data: Data, revision: number) {
+  private saveCache(data: Data, revision: number, demo = false) {
     if (!this.user) return;
     try {
-      this.o.storage.setItem(cacheKey(this.user), JSON.stringify({ data, revision }));
+      this.o.storage.setItem(cacheKey(this.user), JSON.stringify(demo ? { data, revision, demo } : { data, revision }));
     } catch {
       /* sin espacio: la caché es opcional */
     }

@@ -11,6 +11,7 @@ function makeServer(user = "yo@x") {
     revision: 0,
     mode: "ok" as Mode,
     putStatus: null as null | { status: number; body: unknown },
+    putText500: false,
     getGate: null as null | Promise<void>,
     puts: [] as any[],
     gets: 0,
@@ -27,6 +28,7 @@ function makeServer(user = "yo@x") {
     }
     const body = JSON.parse(String(init.body));
     s.puts.push(body);
+    if (s.putText500) return new Response("Internal Error", { status: 500 });
     if (s.putStatus) return Response.json(s.putStatus.body, { status: s.putStatus.status });
     if (body.owner !== s.user) return Response.json({ error: "x", code: "user" }, { status: 409 });
     if (body.revision !== s.revision) return Response.json({ error: "x", code: "revision" }, { status: 409 });
@@ -70,6 +72,16 @@ describe("SyncEngine", () => {
     expect(t.server.s.puts[0]).toMatchObject({ revision: 0, owner: "yo@x" });
     expect(t.snap().status).toBe("synced");
     expect(t.storage.getItem("hb-last-user")).toBe("yo@x");
+  });
+
+  it("cuenta vacía ya visitada: sin red al volver muestra el ejemplo y deja editar", async () => {
+    const first = setup();
+    await first.engine.start();
+    first.server.s.mode = "offline";
+    const again = setup({ storage: first.storage, server: first.server });
+    await again.engine.start();
+    expect(again.snap()).toMatchObject({ status: "offline", ready: true, isDemo: true });
+    expect(again.engine.change((d) => withTeam(d, "A"))).toBe(true);
   });
 
   it("no permite cambios hasta haber cargado datos", async () => {
@@ -173,6 +185,18 @@ describe("SyncEngine", () => {
     await t.engine.start();
     expect(t.snap().status).toBe("invalid-cloud");
     expect(t.snap().data.players).toHaveLength(0);
+  });
+
+  it("un error 500 del servidor no se confunde con sesión caducada y se reintenta", async () => {
+    const t = setup();
+    await t.engine.start();
+    t.server.s.putText500 = true;
+    t.engine.change((d) => withTeam(d, "A"));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(t.snap().status).toBe("offline");
+    t.server.s.putText500 = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.snap().status).toBe("synced");
   });
 
   it("400 no se reintenta", async () => {
