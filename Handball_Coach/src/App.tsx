@@ -40,6 +40,8 @@ import { removeRecord, upcoming as upcomingOf, upsert } from "./lib/data-ops";
 import { Btn, dateNow, Empty, Field, fmt, PageHead, uid } from "./ui";
 import { Tactics } from "./views/Tactics";
 import { MatchLive } from "./views/MatchLive";
+import { Assistant } from "./views/Assistant";
+import { MatchAnalysis, RivalPlan } from "./views/AiPanels";
 import { SyncEngine, type SyncSnapshot, type SyncStatus } from "./lib/sync";
 import { isWorkspace } from "../shared/workspace-schema";
 
@@ -150,9 +152,6 @@ export default function Coach() {
     [query, setQuery] = useState(""),
     [matchId, setMatchId] = useState(""),
     [month, setMonth] = useState(() => dateNow().slice(0, 7)),
-    [objective, setObjective] = useState(""),
-    [minutes, setMinutes] = useState(90),
-    [proposal, setProposal] = useState<any>(null),
     [legacy, setLegacy] = useState<string | null>(null);
   const engine = useRef<SyncEngine | null>(null),
     inputRef = useRef<HTMLInputElement>(null);
@@ -806,7 +805,14 @@ export default function Coach() {
                   disabled={!ready}
                   save={(m: Rec) => save("matches", m)}
                   onBack={() => setMatchId("")}
-                />
+                >
+                  <MatchAnalysis
+                    match={match}
+                    players={players}
+                    disabled={!ready}
+                    save={(m: Rec) => save("matches", m)}
+                  />
+                </MatchLive>
               ) : (
                 <div className="card">
                   {matches.length ? matchRows(matches) : <Empty>Añade un partido para registrar el rendimiento.</Empty>}
@@ -929,9 +935,12 @@ export default function Coach() {
                       <b>Aspectos explotables:</b> {r.weaknesses}
                     </p>
                     <p>
-                      <b>Plan de partido:</b> {r.plan}
+                      <b>Plan de partido:</b> <span style={{ whiteSpace: "pre-wrap" }}>{r.plan}</span>
                     </p>
-                    {editBtns("rivals", r)}
+                    <div className="row">
+                      <RivalPlan rival={r} disabled={!ready} save={(v: Rec) => save("rivals", v)} />
+                      {editBtns("rivals", r)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -992,104 +1001,16 @@ export default function Coach() {
             </>
           )}
           {tab === "Asistente" && (
-            <>
-              <PageHead
-                title="Asistente de planificación"
-                sub="Propuestas orientativas basadas en reglas y biblioteca de ejercicios."
-              />
-              <div className="grid two">
-                <div className="card">
-                  <h2>Preparar entrenamiento</h2>
-                  <label>
-                    Objetivo principal
-                    <textarea
-                      value={objective}
-                      onChange={(e) => setObjective(e.target.value)}
-                      placeholder="Mejorar el ataque colectivo y reducir pérdidas"
-                    />
-                  </label>
-                  <label>
-                    Duración (min)
-                    <input
-                      type="number"
-                      min={20}
-                      max={180}
-                      value={minutes}
-                      onChange={(e) => setMinutes(Number(e.target.value))}
-                    />
-                  </label>
-                  <Btn
-                    primary
-                    disabled={!objective.trim() || minutes < 20 || minutes > 180 || !team}
-                    onClick={() => {
-                      const focus = objective.toLowerCase().includes("defens")
-                        ? "Defensa"
-                        : objective.toLowerCase().includes("portero")
-                          ? "Porteros"
-                          : objective.toLowerCase().includes("transici")
-                            ? "Transiciones"
-                            : "Ataque";
-                      const ds = data.drills.filter((d) => d.category === focus || d.category === "Técnica");
-                      let a = Math.round(minutes * 0.15),
-                        b = Math.round(minutes * 0.25),
-                        c = Math.round(minutes * 0.35),
-                        d = Math.round(minutes * 0.15);
-                      setProposal({
-                        title: objective,
-                        date: dateNow(),
-                        duration: minutes,
-                        objective,
-                        status: "Planificado",
-                        attendance: [],
-                        blocks: [
-                          { name: "Activación progresiva", minutes: a },
-                          { name: ds[0]?.name || "Técnica relacionada con el objetivo", minutes: b },
-                          { name: ds[1]?.name || "Ejercicio específico de " + focus.toLowerCase(), minutes: c },
-                          { name: "Juego condicionado", minutes: d },
-                          { name: "Vuelta a la calma", minutes: minutes - a - b - c - d },
-                        ],
-                      });
-                    }}
-                  >
-                    Generar propuesta
-                  </Btn>
-                  <p className="muted section">
-                    No utiliza un modelo de IA externo. Revisa y adapta las propuestas a la edad, disponibilidad y nivel
-                    de los jugadores.
-                  </p>
-                </div>
-                <div className="card">
-                  <h2>Propuesta de sesión</h2>
-                  {proposal ? (
-                    <>
-                      <p>
-                        <b>{proposal.title}</b>
-                        <br />
-                        {proposal.duration} minutos
-                      </p>
-                      {proposal.blocks.map((b: Rec, i: number) => (
-                        <div className="list-row" key={i}>
-                          <span>{b.name}</span>
-                          <b>{b.minutes} min</b>
-                        </div>
-                      ))}
-                      <Btn
-                        primary
-                        onClick={() => {
-                          save("sessions", { ...proposal, id: uid(), team: teamId });
-                          go("Entrenamientos");
-                          setProposal(null);
-                        }}
-                      >
-                        Guardar entrenamiento
-                      </Btn>
-                    </>
-                  ) : (
-                    <Empty>Introduce un objetivo para generar una sesión editable.</Empty>
-                  )}
-                </div>
-              </div>
-            </>
+            <Assistant
+              team={team}
+              drills={data.drills}
+              disabled={!ready}
+              onSave={(session: Rec) => {
+                if (!team) return;
+                save("sessions", { ...session, id: uid(), team: teamId });
+                go("Entrenamientos");
+              }}
+            />
           )}
           {tab === "Ajustes" && (
             <>
@@ -1123,14 +1044,20 @@ export default function Coach() {
                 <div className="card">
                   <h2>Sincronización</h2>
                   <p>
-                    Los registros se guardan en la nube con tu cuenta. Abre la misma aplicación en otro dispositivo. Los
-                    cambios pendientes se conservan temporalmente en este navegador; no es una aplicación offline
-                    completa.
+                    Los datos se guardan en tu propia base de datos de Cloudflare. Sin conexión puedes seguir
+                    trabajando: los cambios se suben solos cuando vuelve Internet.
                   </p>
                   <p>
                     <b>Estado:</b> {statusText}
                   </p>
                   <Btn onClick={() => void engine.current?.flush().then(() => engine.current?.pull())}>Actualizar ahora</Btn>
+                </div>
+                <div className="card">
+                  <h2>Asistente</h2>
+                  <p>El asistente usa Gemini (Google). Los nombres de los jugadores no se envían.</p>
+                  <p className="muted">
+                    Necesita conexión. Si no está configurado, la propuesta rápida sin IA sigue funcionando.
+                  </p>
                 </div>
               </div>
             </>
