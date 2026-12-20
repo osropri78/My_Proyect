@@ -31,17 +31,18 @@ import {
   Undo2,
   Search,
 } from "lucide-react";
-import type { Rec } from "../shared/types";
+import type { Collection, Rec } from "../shared/types";
 // La interfaz indexa colecciones con claves dinámicas.
 type Data = Record<string, Rec[]>;
 import { EMPTY as empty, DEMO as initial } from "./lib/demo";
 import { count, fmtClock, goal, pct, shot, stats } from "./lib/stats";
-import { clockOf, elapsed, pauseClock, startClock, type ClockState } from "./lib/clock";
-import { logAction, undoLast, upcoming as upcomingOf } from "./lib/data-ops";
+import { removeRecord, upcoming as upcomingOf, upsert } from "./lib/data-ops";
+import { Btn, dateNow, Empty, Field, fmt, PageHead, uid } from "./ui";
+import { Tactics } from "./views/Tactics";
+import { MatchLive } from "./views/MatchLive";
+import { SyncEngine, type SyncSnapshot, type SyncStatus } from "./lib/sync";
+import { isWorkspace } from "../shared/workspace-schema";
 
-const clockFields = (c: ClockState) => ({ clock: c.base, clockStartedAt: c.startedAt });
-const uid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
-const dateNow = () => new Date().toLocaleDateString("en-CA");
 const nav = [
   ["Inicio", LayoutDashboard],
   ["Equipos", Shield],
@@ -89,69 +90,6 @@ const drillCats = [
   "Preparación física",
   "Vuelta a la calma",
 ];
-const actions = [
-  "Gol",
-  "Fallo",
-  "Asistencia",
-  "Pérdida",
-  "Recuperación",
-  "Bloqueo",
-  "Parada",
-  "Gol encajado",
-  "Exclusión",
-  "Tarjeta",
-  "7 m gol",
-  "7 m fallo",
-];
-const fmt = (v: string) =>
-  v
-    ? new Date(v + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })
-    : "Sin fecha";
-function Btn({ children, onClick, primary = false, disabled = false, cls = "" }: any) {
-  return (
-    <button type="button" className={"btn " + (primary ? "primary " : "") + cls} onClick={onClick} disabled={disabled}>
-      {children}
-    </button>
-  );
-}
-function PageHead({ title, sub, action }: any) {
-  return (
-    <div className="page-head">
-      <div>
-        <h1>{title}</h1>
-        <p className="muted">{sub}</p>
-      </div>
-      {action}
-    </div>
-  );
-}
-function Empty({ children }: any) {
-  return <div className="empty">{children}</div>;
-}
-function Field({ label, name, type = "text", value, options, required = true }: any) {
-  return (
-    <label>
-      {label}
-      {options ? (
-        <select name={name} defaultValue={value || options[0]}>
-          {options.map((x: string) => (
-            <option key={x}>{x}</option>
-          ))}
-        </select>
-      ) : type === "textarea" ? (
-        <textarea name={name} defaultValue={value || ""} required={required} />
-      ) : (
-        <input
-          name={name}
-          type={type}
-          defaultValue={value ?? ""}
-          required={required}
-          min={type === "number" ? 0 : undefined}
-        />
-      )}
-    </label>
-  );
-}
 function BoardArt() {
   return (
     <svg className="court-art" viewBox="0 0 250 155" fill="none">
@@ -182,422 +120,74 @@ function BoardArt() {
     </svg>
   );
 }
-const defaultNodes = (formation: string) => {
-  const a = [
-      [95, 175],
-      [125, 250],
-      [235, 280],
-      [365, 250],
-      [395, 175],
-      [255, 145],
-    ],
-    defs =
-      formation === "5:1"
-        ? [
-            [100, 130],
-            [170, 110],
-            [250, 105],
-            [330, 110],
-            [400, 130],
-            [250, 185],
-          ]
-        : formation === "3:2:1"
-          ? [
-              [140, 130],
-              [250, 105],
-              [360, 130],
-              [175, 180],
-              [325, 180],
-              [250, 245],
-            ]
-          : [
-              [95, 125],
-              [155, 110],
-              [215, 104],
-              [285, 104],
-              [345, 110],
-              [405, 125],
-            ];
-  return [
-    ...defs.map(([x, y], i) => ({ id: "d" + i, x, y, label: "" + (i + 1), side: "d" })),
-    ...a.map(([x, y], i) => ({ id: "a" + i, x, y, label: "" + (i + 1), side: "a" })),
-    { id: "g", x: 250, y: 55, label: "P", side: "g" },
-    { id: "b", x: 245, y: 265, label: "", side: "b" },
-  ];
+const STATUS_TEXT: Record<SyncStatus, string> = {
+  loading: "Cargando…",
+  "first-run-offline": "Necesitas conexión la primera vez",
+  synced: "Sincronizado",
+  pending: "Cambios pendientes",
+  saving: "Guardando…",
+  offline: "Sin conexión · los cambios se guardan en este dispositivo",
+  conflict: "Conflicto de sincronización",
+  "session-expired": "Sesión caducada",
+  "invalid-cloud": "Los datos de la nube no son válidos",
+  rejected: "El servidor rechazó los datos",
+  "too-large": "Los datos superan el tamaño máximo",
 };
-function Tactics({ plays, save, remove, edit }: any) {
-  const [formation, setFormation] = useState("6:0"),
-    [nodes, setNodes] = useState<Rec[]>(defaultNodes("6:0")),
-    [lines, setLines] = useState<Rec[]>([]),
-    [draw, setDraw] = useState(false),
-    [name, setName] = useState(""),
-    [selected, setSelected] = useState(""),
-    [frames, setFrames] = useState<any[]>([]),
-    [playing, setPlaying] = useState(false);
-  const ref = useRef<SVGSVGElement>(null),
-    drag = useRef<any>(null),
-    start = useRef<any>(null),
-    playTimer = useRef<any>(null);
-  useEffect(() => () => clearInterval(playTimer.current), []);
-  const point = (e: any) => {
-    let r = ref.current!.getBoundingClientRect();
-    return {
-      x: Math.max(14, Math.min(486, ((e.clientX - r.left) * 500) / r.width)),
-      y: Math.max(15, Math.min(320, ((e.clientY - r.top) * 340) / r.height)),
-    };
-  };
-  function onDown(e: any, id?: string) {
-    e.preventDefault();
-    ref.current?.setPointerCapture(e.pointerId);
-    if (draw) start.current = point(e);
-    else if (id) drag.current = id;
-  }
-  function onMove(e: any) {
-    if (drag.current !== null) {
-      let p = point(e);
-      setNodes((old) => old.map((n) => (n.id === drag.current ? { ...n, ...p } : n)));
-    }
-  }
-  function onUp(e: any) {
-    if (start.current) {
-      let p = point(e);
-      setLines((l) => [...l, { from: start.current, to: p }]);
-      start.current = null;
-    }
-    drag.current = null;
-  }
-  function replay() {
-    if (!frames.length) return;
-    clearInterval(playTimer.current);
-    let i = 0;
-    setPlaying(true);
-    setNodes(frames[0].nodes);
-    setLines(frames[0].lines);
-    playTimer.current = setInterval(() => {
-      i++;
-      if (i >= frames.length) {
-        clearInterval(playTimer.current);
-        setPlaying(false);
-        return;
-      }
-      setNodes(frames[i].nodes);
-      setLines(frames[i].lines);
-    }, 1000);
-  }
-  return (
-    <>
-      <PageHead title="Pizarra táctica" sub="Coloca jugadores, traza movimientos y guarda secuencias." />
-      <div className="grid two">
-        <div className="card court-card">
-          <div className="board-tools">
-            <select
-              value={formation}
-              onChange={(e) => {
-                setFormation(e.target.value);
-                setNodes(defaultNodes(e.target.value));
-                setLines([]);
-              }}
-            >
-              <option>6:0</option>
-              <option>5:1</option>
-              <option>3:2:1</option>
-            </select>
-            <Btn cls={!draw ? "on" : ""} onClick={() => setDraw(false)}>
-              Mover
-            </Btn>
-            <Btn cls={draw ? "on" : ""} onClick={() => setDraw(true)}>
-              Dibujar
-            </Btn>
-            <Btn onClick={() => setLines((x) => x.slice(0, -1))}>
-              <Undo2 size={16} /> Línea
-            </Btn>
-            <Btn
-              onClick={() => {
-                setNodes(defaultNodes(formation));
-                setLines([]);
-                setFrames([]);
-              }}
-            >
-              Restablecer
-            </Btn>
-          </div>
-          <svg
-            ref={ref}
-            className="court"
-            viewBox="0 0 500 340"
-            onPointerDown={(e) => onDown(e)}
-            onPointerMove={onMove}
-            onPointerUp={onUp}
-            onPointerCancel={() => {
-              drag.current = null;
-              start.current = null;
-            }}
-          >
-            <defs>
-              <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
-                <path d="M0 0L6 3L0 6Z" fill="#153d3e" />
-              </marker>
-            </defs>
-            <rect x="10" y="15" width="480" height="315" fill="#d9af7a" stroke="white" strokeWidth="2" />
-            <path d="M90 15V37Q90 95 185 95H315Q410 95 410 37V15" fill="#3c858f" stroke="#fff" strokeWidth="2" />
-            <path
-              d="M30 15V67Q30 155 160 155H340Q470 155 470 67V15"
-              fill="none"
-              stroke="#fff"
-              strokeWidth="2"
-              strokeDasharray="7 7"
-            />
-            <path d="M215 15V3H285V15M240 118H260" stroke="white" strokeWidth="4" fill="none" />
-            {lines.map((l, i) => (
-              <line
-                key={i}
-                x1={l.from.x}
-                y1={l.from.y}
-                x2={l.to.x}
-                y2={l.to.y}
-                stroke="#153d3e"
-                strokeWidth="3"
-                markerEnd="url(#arrow)"
-              />
-            ))}
-            {nodes.map((n) => (
-              <g
-                key={n.id}
-                className="court-token"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onDown(e, n.id);
-                }}
-              >
-                <circle
-                  cx={n.x}
-                  cy={n.y}
-                  r={n.side === "b" ? 6 : 13}
-                  fill={
-                    n.side === "d" ? "#1559a1" : n.side === "a" ? "#bd3434" : n.side === "g" ? "#f1bd45" : "#fef4d4"
-                  }
-                  stroke="#fff"
-                  strokeWidth="2"
-                />
-                <text
-                  x={n.x}
-                  y={n.y + 4}
-                  fontSize="11"
-                  fill={n.side === "g" ? "#123" : "white"}
-                  textAnchor="middle"
-                  pointerEvents="none"
-                >
-                  {n.label}
-                </text>
-              </g>
-            ))}
-          </svg>
-          <p className="muted" style={{ padding: 8 }}>
-            Azul: defensa · Rojo: ataque · Amarillo: portero
-          </p>
-        </div>
-        <div className="card">
-          <h2>Secuencia y jugadas</h2>
-          <label>
-            Nombre de la jugada
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Cruce central y lateral" />
-          </label>
-          <div className="row section">
-            <Btn onClick={() => setFrames((f) => [...f, { nodes, lines }])}>
-              <Plus size={16} /> Capturar paso ({frames.length})
-            </Btn>
-            <Btn onClick={replay} disabled={!frames.length || playing}>
-              <Play size={16} /> Reproducir
-            </Btn>
-            <Btn onClick={() => setFrames([])}>Borrar pasos</Btn>
-          </div>
-          <div className="row section">
-            <Btn
-              primary
-              disabled={!name.trim()}
-              onClick={() => {
-                save({ id: selected || uid(), name, formation, nodes, lines, frames });
-                setSelected("");
-                setName("");
-              }}
-            >
-              Guardar jugada
-            </Btn>
-            <Btn
-              onClick={() => {
-                setSelected("");
-                setName("");
-                setNodes(defaultNodes(formation));
-                setLines([]);
-                setFrames([]);
-              }}
-            >
-              Nueva
-            </Btn>
-          </div>
-          <div className="section">
-            <h2>Mis jugadas</h2>
-            {plays.length ? (
-              plays.map((p: Rec) => (
-                <div className="list-row" key={p.id}>
-                  <div>
-                    <strong>{p.name}</strong>
-                    <p className="muted">
-                      {p.formation} · {p.frames?.length || 0} pasos
-                    </p>
-                  </div>
-                  <div className="row">
-                    <Btn
-                      onClick={() => {
-                        setSelected(p.id);
-                        setName(p.name);
-                        setFormation(p.formation);
-                        setNodes(p.nodes);
-                        setLines(p.lines);
-                        setFrames(p.frames || []);
-                      }}
-                    >
-                      Abrir
-                    </Btn>
-                    <Btn cls="danger" onClick={() => remove(p.id)}>
-                      <Trash2 size={16} />
-                    </Btn>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <Empty>Guarda tu primera jugada.</Empty>
-            )}
-          </div>
-        </div>
-      </div>
-    </>
-  );
+function saveJson(value: unknown, filename: string) {
+  const url = URL.createObjectURL(new Blob([typeof value === "string" ? value : JSON.stringify(value, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 export default function Coach() {
-  const [data, setData] = useState<Data>(initial),
-    [teamId, setTeamId] = useState("demo"),
+  const [sync, setSync] = useState<SyncSnapshot>({ data: empty, status: "loading", ready: false, user: null, isDemo: false }),
+    [teamId, setTeamId] = useState(""),
     [tab, setTab] = useState("Inicio"),
     [menu, setMenu] = useState(false),
     [modal, setModal] = useState<any>(null),
-    [status, setStatus] = useState("Conectando…"),
-    [ready, setReady] = useState(false),
     [query, setQuery] = useState(""),
     [matchId, setMatchId] = useState(""),
-    [playerId, setPlayerId] = useState(""),
-    [now, setNow] = useState(() => Date.now()),
-    [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7)),
+    [month, setMonth] = useState(() => dateNow().slice(0, 7)),
     [objective, setObjective] = useState(""),
     [minutes, setMinutes] = useState(90),
-    [proposal, setProposal] = useState<any>(null);
-  const ref = useRef<Data>(initial),
-    rev = useRef(0),
-    dirty = useRef(false),
-    busy = useRef(false),
-    conflict = useRef(false),
-    inputRef = useRef<HTMLInputElement>(null),
-    timer = useRef<any>(null);
-  function apply(d: Data) {
-    ref.current = d;
-    setData(d);
-    setTeamId((prev) => (d.teams.some((t) => t.id === prev) ? prev : d.teams[0]?.id || ""));
-  }
-  async function pull() {
-    if (dirty.current || busy.current || conflict.current) return;
-    try {
-      const r = await fetch("/api/state", { cache: "no-store" });
-      if (!r.ok) throw Error();
-      const v: any = await r.json();
-      if (dirty.current || busy.current) return;
-      rev.current = v.revision;
-      if (v.data) apply(v.data);
-      setStatus("Sincronizado");
-    } catch {
-      setStatus("Sin conexión al servidor");
-    }
-  }
-  async function flush() {
-    if (!dirty.current || busy.current || conflict.current) return;
-    busy.current = true;
-    const snapshot = ref.current;
-    setStatus("Guardando…");
-    try {
-      const r = await fetch("/api/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: snapshot, revision: rev.current }),
-      });
-      if (r.status === 409) {
-        conflict.current = true;
-        setStatus("Conflicto de sincronización");
-        return;
-      }
-      if (!r.ok) throw Error();
-      rev.current = ((await r.json()) as any).revision;
-      if (ref.current === snapshot) dirty.current = false;
-      setStatus(dirty.current ? "Cambios pendientes" : "Sincronizado");
-      if (!dirty.current) localStorage.removeItem("hb-pending");
-      else localStorage.setItem("hb-pending", JSON.stringify({ data: ref.current, revision: rev.current }));
-    } catch {
-      setStatus("Pendiente de sincronizar");
-    } finally {
-      busy.current = false;
-      if (dirty.current && !conflict.current) timer.current = setTimeout(flush, 4500);
-    }
-  }
+    [proposal, setProposal] = useState<any>(null),
+    [legacy, setLegacy] = useState<string | null>(null);
+  const engine = useRef<SyncEngine | null>(null),
+    inputRef = useRef<HTMLInputElement>(null);
+  const { ready, isDemo } = sync;
+  const data = sync.data as Data;
+  const statusText = STATUS_TEXT[sync.status];
   useEffect(() => {
-    (async () => {
-      try {
-        let p = localStorage.getItem("hb-pending");
-        if (p) {
-          let v = JSON.parse(p);
-          apply(v.data);
-          rev.current = v.revision;
-          dirty.current = true;
-          setStatus("Cambios pendientes");
-          await flush();
-        } else await pull();
-      } finally {
-        setReady(true);
-      }
-    })();
-    const onFocus = () => (dirty.current ? flush() : pull());
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("online", onFocus);
-    let t = setInterval(onFocus, 15000);
+    const e = new SyncEngine({ fetch: window.fetch.bind(window), storage: window.localStorage, onChange: setSync });
+    engine.current = e;
+    setLegacy(e.legacyPending());
+    void e.start();
+    const refresh = () => void (e.flush().then(() => e.pull()));
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    const t = setInterval(refresh, 15000);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("online", onFocus);
+      e.stop();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
       clearInterval(t);
-      clearTimeout(timer.current);
     };
   }, []);
+  // Mantiene un equipo activo válido cuando cambian los datos.
+  useEffect(() => {
+    setTeamId((prev) => (data.teams.some((t) => t.id === prev) ? prev : data.teams[0]?.id || ""));
+  }, [data]);
   function change(fn: (d: Data) => Data) {
-    const d = fn(ref.current);
-    apply(d);
-    dirty.current = true;
-    try {
-      localStorage.setItem("hb-pending", JSON.stringify({ data: d, revision: rev.current }));
-    } catch {}
-    setStatus("Cambios pendientes");
-    clearTimeout(timer.current);
-    timer.current = setTimeout(flush, 250);
+    return engine.current?.change(fn as any) ?? false;
   }
   function save(key: string, v: Rec) {
-    change((d) => ({
-      ...d,
-      [key]: d[key].some((x) => x.id === v.id) ? d[key].map((x) => (x.id === v.id ? v : x)) : [...d[key], v],
-    }));
+    change((d) => upsert(d as any, key as Collection, v) as any);
   }
   function remove(key: string, id: string) {
-    if (!confirm("¿Eliminar este registro?")) return;
-    change((d) => {
-      const out = { ...d, [key]: d[key].filter((x) => x.id !== id) };
-      if (key === "teams")
-        for (const k of ["players", "sessions", "matches", "plays", "rivals", "evaluations"])
-          out[k] = out[k].filter((x) => x.team !== id);
-      return out;
-    });
+    if (!ready || !confirm("¿Eliminar este registro?")) return;
+    change((d) => removeRecord(d as any, key as Collection, id) as any);
   }
   const team = data.teams.find((t) => t.id === teamId);
   const filtered = (key: string) => data[key].filter((x) => x.team === teamId);
@@ -611,41 +201,12 @@ export default function Coach() {
     totalGoals = allEvents.filter(goal).length,
     totalShots = allEvents.filter(shot).length;
   const match = matches.find((m) => m.id === matchId);
-  const player = players.find((p) => p.id === playerId) || players[0];
-  const matchEvents: Rec[] = match?.events || [];
-  const mGoals = matchEvents.filter(goal).length;
   const upcoming = upcomingOf(sessions, matches, dateNow());
-  const clockState: ClockState = match ? clockOf(match) : { base: 0, startedAt: null };
-  const running = clockState.startedAt !== null;
-  const clock = elapsed(clockState, now);
   const go = (t: string) => {
     setTab(t);
     setMenu(false);
     setQuery("");
   };
-  // Solo refresca la pantalla; el tiempo sale de las marcas guardadas en el partido.
-  useEffect(() => {
-    if (!running) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [running]);
-  function log(action: string) {
-    if (!match || !player) return;
-    save("matches", logAction(match, player.id, action, clock, uid()));
-  }
-  function toggleClock() {
-    if (!match) return;
-    const t = Date.now();
-    setNow(t);
-    if (running) save("matches", { ...match, ...clockFields(pauseClock(clockState, t)) });
-    else
-      save("matches", {
-        ...match,
-        status: match.status === "Planificado" ? "En curso" : match.status,
-        ...clockFields(startClock(clockState, t)),
-      });
-  }
   function open(key: string, rec: Rec = {}) {
     setModal({ key, rec });
   }
@@ -688,33 +249,27 @@ export default function Coach() {
     setModal(null);
   }
   function download() {
-    const b = new Blob([JSON.stringify(ref.current, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(b);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "handball-coach-copia.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    saveJson(data, "handball-coach-copia.json");
   }
   function importData(file: File) {
     file.text().then((raw) => {
+      let d: unknown;
       try {
-        let d = JSON.parse(raw);
-        if (!Object.keys(empty).every((k) => Array.isArray(d[k]))) throw Error();
-        if (confirm("¿Reemplazar todos los datos con esta copia?")) {
-          change(() => d);
-        }
+        d = JSON.parse(raw);
       } catch {
-        alert("Archivo no válido");
+        d = null;
       }
+      if (!isWorkspace(d)) return alert("Archivo no válido");
+      if (!ready) return alert("Espera a que se carguen tus datos");
+      if (confirm("¿Reemplazar todos los datos con esta copia?")) change(() => d as Data);
     });
   }
   const editBtns = (key: string, x: Rec) => (
     <div className="row">
-      <Btn onClick={() => open(key, x)}>
+      <Btn onClick={() => open(key, x)} disabled={!ready} label="Editar">
         <Pencil size={15} />
       </Btn>
-      <Btn cls="danger" onClick={() => remove(key, x.id)}>
+      <Btn cls="danger" onClick={() => remove(key, x.id)} disabled={!ready} label="Eliminar">
         <Trash2 size={15} />
       </Btn>
     </div>
@@ -806,7 +361,6 @@ export default function Coach() {
               onChange={(e) => {
                 setTeamId(e.target.value);
                 setMatchId("");
-                setPlayerId("");
               }}
             >
               {!data.teams.length && <option value="">Sin equipo</option>}
@@ -818,31 +372,48 @@ export default function Coach() {
             </select>
           </div>
           <div className="sync">
-            <i style={{ background: status === "Sincronizado" ? "#159b76" : "#dda13e" }} />
+            <i style={{ background: sync.status === "synced" ? "#159b76" : "#dda13e" }} />
             <Cloud size={16} />
-            {status}
+            {statusText}
+            {sync.status === "session-expired" && (
+              <Btn onClick={() => location.reload()}>Entrar de nuevo</Btn>
+            )}
           </div>
         </header>
         <main className="content">
-          {status === "Conflicto de sincronización" && (
+          {sync.status === "conflict" && (
             <div className="notice">
               Otro dispositivo ha guardado cambios. Descarga una copia local antes de recuperar los datos de la nube.{" "}
               <Btn onClick={download}>Copia local</Btn>{" "}
               <Btn
                 onClick={() => {
-                  if (confirm("¿Descartar cambios locales y cargar la versión de la nube?")) {
-                    conflict.current = false;
-                    dirty.current = false;
-                    localStorage.removeItem("hb-pending");
-                    pull();
-                  }
+                  if (confirm("¿Descartar cambios locales y cargar la versión de la nube?")) void engine.current?.takeCloud();
                 }}
               >
                 Recuperar nube
               </Btn>
             </div>
           )}
-          {teamId === "demo" && (
+          {sync.status === "first-run-offline" && (
+            <div className="notice">Conéctate a Internet para cargar tus datos por primera vez en este dispositivo.</div>
+          )}
+          {legacy && (
+            <div className="notice">
+              Hay cambios antiguos sin sincronizar en este navegador.{" "}
+              <Btn onClick={() => saveJson(legacy, "handball-coach-cambios-antiguos.json")}>Descargar</Btn>{" "}
+              <Btn
+                onClick={() => {
+                  if (confirm("¿Descartar los cambios antiguos de este navegador?")) {
+                    engine.current?.discardLegacy();
+                    setLegacy(null);
+                  }
+                }}
+              >
+                Descartar
+              </Btn>
+            </div>
+          )}
+          {isDemo && (
             <div className="notice">
               Equipo de ejemplo · Datos ficticios para explorar la aplicación.{" "}
               <button className="btn" onClick={() => open("teams")}>
@@ -1054,7 +625,6 @@ export default function Coach() {
                                 <div className="row">
                                   <Btn
                                     onClick={() => {
-                                      setPlayerId(p.id);
                                       setModal({ key: "playerdetail", rec: p });
                                     }}
                                   >
@@ -1226,93 +796,15 @@ export default function Coach() {
                 action={add("matches")}
               />
               {match ? (
-                <>
-                  <div className="row" style={{ marginBottom: 12 }}>
-                    <Btn
-                      onClick={() => setMatchId("")}
-                    >
-                      <ChevronLeft size={17} /> Todos los partidos
-                    </Btn>
-                    <span className="chip">{match.status}</span>
-                  </div>
-                  <div className="grid two">
-                    <div className="score">
-                      <div>
-                        {team?.name} vs. {match.opponent}
-                      </div>
-                      <strong>
-                        {mGoals} : {match.against || 0}
-                      </strong>
-                      <div className="metric">{fmtClock(clock)}</div>
-                      <div className="row" style={{ justifyContent: "center" }}>
-                        <Btn
-                          onClick={toggleClock}
-                        >
-                          {running ? <Pause size={17} /> : <Play size={17} />} {running ? "Pausa" : "Iniciar"}
-                        </Btn>
-                        <Btn onClick={() => save("matches", { ...match, against: (Number(match.against) || 0) + 1 })}>
-                          + Gol rival
-                        </Btn>
-                        <Btn
-                          onClick={() =>
-                            save("matches", { ...match, against: Math.max(0, (Number(match.against) || 0) - 1) })
-                          }
-                        >
-                          − Rival
-                        </Btn>
-                        <Btn
-                          onClick={() => {
-                            save("matches", {
-                              ...match,
-                              status: "Finalizado",
-                              ...clockFields(pauseClock(clockState, Date.now())),
-                            });
-                          }}
-                        >
-                          Finalizar
-                        </Btn>
-                      </div>
-                    </div>
-                    <div className="card">
-                      <h2>Registrar acción</h2>
-                      <label>
-                        Jugador
-                        <select value={player?.id || ""} onChange={(e) => setPlayerId(e.target.value)}>
-                          {players.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              #{p.number} {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <div className="stat-actions">
-                        {actions.map((a) => (
-                          <Btn key={a} primary={a === "Gol"} disabled={!player} onClick={() => log(a)}>
-                            {a}
-                          </Btn>
-                        ))}
-                      </div>
-                      <Btn
-                        disabled={!matchEvents.length}
-                        onClick={() => save("matches", undoLast(match))}
-                      >
-                        <Undo2 size={16} /> Deshacer última acción
-                      </Btn>
-                    </div>
-                  </div>
-                  <div className="card section">
-                    <h2>Historial de acciones</h2>
-                    {[...matchEvents].reverse().map((e, i) => (
-                      <div key={e.id || i} className="list-row">
-                        <span>
-                          {fmtClock(e.time || 0)} ·{" "}
-                          {players.find((p) => p.id === e.player)?.name || "Jugador eliminado"}
-                        </span>
-                        <span className="chip">{e.action}</span>
-                      </div>
-                    ))}
-                  </div>
-                </>
+                <MatchLive
+                  key={match.id}
+                  match={match}
+                  team={team}
+                  players={players}
+                  disabled={!ready}
+                  save={(m: Rec) => save("matches", m)}
+                  onBack={() => setMatchId("")}
+                />
               ) : (
                 <div className="card">
                   {matches.length ? matchRows(matches) : <Empty>Añade un partido para registrar el rendimiento.</Empty>}
@@ -1634,9 +1126,9 @@ export default function Coach() {
                     completa.
                   </p>
                   <p>
-                    <b>Estado:</b> {status}
+                    <b>Estado:</b> {statusText}
                   </p>
-                  <Btn onClick={() => (dirty.current ? flush() : pull())}>Actualizar ahora</Btn>
+                  <Btn onClick={() => void engine.current?.flush().then(() => engine.current?.pull())}>Actualizar ahora</Btn>
                 </div>
               </div>
             </>
