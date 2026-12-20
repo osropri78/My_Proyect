@@ -1,4 +1,6 @@
+import { verifyAccess } from "./auth";
 import type { Env } from "./env";
+import { handleGetState, handlePutState } from "./state";
 
 export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   return Response.json(body, { status, headers });
@@ -8,6 +10,15 @@ export default {
   async fetch(req: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
+
+    const user = await verifyAccess(req, env);
+    if (!user) return json({ error: "Inicia sesión" }, 401);
+
+    if (url.pathname === "/api/state") {
+      if (req.method === "GET") return handleGetState(user.email, env);
+      if (req.method === "PUT") return handlePutState(req, user.email, env);
+      return json({ error: "Método no permitido" }, 405);
+    }
     return json({ error: "No encontrado" }, 404);
   },
 };
